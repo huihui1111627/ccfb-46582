@@ -1,3 +1,14 @@
+# build output
+/tankrecon
+/tankrecon.exe
+
+# generated pipeline data (regenerate with `tankrecon all`)
+/data/
+
+# local temp
+*.log
+.DS_Store
+
 .env
 .env.*
 !.env.example

@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>罐存对账与渗漏判别平台</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #1a212b; --panel2: #222c38; --line: #2d3a48;
+    --text: #d8e0e8; --muted: #7d8da0; --accent: #4da3ff; --ok: #39d98a;
+    --warn: #ffb454; --bad: #ff6b6b; --leak: #ff5470; --purple: #b18cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 18px; padding: 12px 20px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { background: transparent; color: var(--muted); border: 1px solid transparent;
+    padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .tabs button.active { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  main { padding: 18px 20px; max-width: 1500px; margin: 0 auto; }
+  .grid { display: grid; gap: 14px; }
+  .cards { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-size: 24px; font-weight: 600; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--panel); }
+  tbody tr:hover { background: var(--panel2); cursor: pointer; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+  .pill.none { background: rgba(57,217,138,.15); color: var(--ok); }
+  .pill.table { background: rgba(177,140,255,.18); color: var(--purple); }
+  .pill.dispenser { background: rgba(255,180,84,.16); color: var(--warn); }
+  .pill.leak { background: rgba(255,84,112,.18); color: var(--leak); }
+  .pill.ambiguous { background: rgba(125,141,160,.2); color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 230px 1fr; gap: 16px; }
+  .sidebar { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px; max-height: calc(100vh - 130px); overflow-y: auto; }
+  .sidebar input { width: 100%; background: var(--panel2); border: 1px solid var(--line);
+    color: var(--text); border-radius: 6px; padding: 7px 9px; margin-bottom: 8px; }
+  .tank-item { padding: 7px 9px; border-radius: 6px; cursor: pointer; display: flex;
+    justify-content: space-between; align-items: center; gap: 6px; }
+  .tank-item:hover { background: var(--panel2); }
+  .tank-item.sel { background: var(--panel2); outline: 1px solid var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .chart { width: 100%; height: 240px; }
+  .chart.tall { height: 280px; }
+  svg text { fill: var(--muted); font-size: 10px; }
+  .axis line, .axis path { stroke: var(--line); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend span::before { content: "●"; margin-right: 5px; }
+  .meta-row { display: flex; gap: 26px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
+  .meta-row b { color: var(--text); font-weight: 600; }
+  .stack-bar { display: flex; height: 22px; border-radius: 5px; overflow: hidden; }
+  .stack-bar div { display: flex; align-items: center; justify-content: center; font-size: 10px; color: #0c1117; }
+  .alarm-marker { stroke: var(--leak); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .scroll { max-height: calc(100vh - 200px); overflow: auto; }
+  .muted { color: var(--muted); }
+  .right { text-align: right; }
+  .filterbar { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .filterbar button { background: var(--panel2); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .filterbar button.on { color: var(--text); border-color: var(--accent); }
+  .matrix td, .matrix th { text-align: center; }
+  .matrix td.diag { background: rgba(57,217,138,.12); color: var(--ok); font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛢 罐存对账与渗漏判别平台</h1>
+  <div class="tabs">
+    <button data-view="fleet" class="active">舰队总览</button>
+    <button data-view="tank">单罐分析</button>
+    <button data-view="acceptance">验收报告</button>
+  </div>
+  <span class="muted" id="hdr-info" style="margin-left:auto"></span>
+</header>
+<main id="app"></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  for (const kid of kids) n.append(kid?.nodeType ? kid : document.createTextNode(kid ?? ""));
+  return n;
+};
+const DAY_MIN = 1440;
+const COLORS = { temp: "#4da3ff", height: "#39d98a", volume: "#b18cff",
+  sales: "#ffb454", leak: "#ff5470", tempEff: "#4da3ff", tiltEff: "#7d8da0",
+  tableEff: "#b18cff", dispenserEff: "#ffb454", evapEff: "#8be9fd",
+  unexplained: "#ff6b6b", variance: "#39d98a", naive: "#ff6b6b" };
+const DIAG_LABEL = { none: "正常", table: "罐容表", dispenser: "加油机", leak: "渗漏", ambiguous: "待复核" };
+let FLEET = null, ACCEPT = null, currentTank = null, filter = "all";
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " " + r.status);
+  return r.json();
+}
+
+function fmt(x, d = 0) {
+  if (x === null || x === undefined || Number.isNaN(x)) return "—";
+  return Number(x).toLocaleString("zh-CN", { maximumFractionDigits: d, minimumFractionDigits: d });
+}
+function dayLabel(minute) {
+  const day = Math.floor(minute / DAY_MIN);
+  const hod = Math.floor((minute % DAY_MIN) / 60);
+  return `D${day} ${String(hod).padStart(2, "0")}:00`;
+}
+function dateFromDay(d) {
+  const base = new Date(2026, 0, 1);
+  base.setDate(base.getDate() + d);
+  return `${base.getMonth() + 1}/${base.getDate()}`;
+}
+
+// ---------- minimal SVG line chart ----------
+function lineChart(series, opts = {}) {
+  const { width = 900, height = 240, yLabel = "", xIsDay = true, markers = [] } = opts;
+  const pad = { l: 56, r: 16, t: 14, b: 30 };
+  const allPts = series.flatMap(s => s.data.map(p => p[1]));
+  let yMin = Math.min(...allPts), yMax = Math.max(...allPts);
+  if (yMin === yMax) { yMin -= 1; yMax += 1; }
+  const padY = (yMax - yMin) * 0.08; yMin -= padY; yMax += padY;
+  const xMin = Math.min(...series.flatMap(s => s.data.map(p => p[0])));
+  const xMax = Math.max(...series.flatMap(s => s.data.map(p => p[0])));
+  const X = x => pad.l + (x - xMin) / Math.max(1e-9, xMax - xMin) * (width - pad.l - pad.r);
+  const Y = y => height - pad.b - (y - yMin) / (yMax - yMin) * (height - pad.t - pad.b);
+  const svg = [`<svg viewBox="0 0 ${width} ${height}" class="chart" preserveAspectRatio="none" style="width:100%">`];
+  // grid + y ticks
+  for (let i = 0; i <= 4; i++) {
+    const yv = yMin + (yMax - yMin) * i / 4, yy = Y(yv);
+    svg.push(`<line x1="${pad.l}" y1="${yy}" x2="${width - pad.r}" y2="${yy}" stroke="#2d3a48" stroke-width="0.5"/>`);
+    svg.push(`<text x="${pad.l - 6}" y="${yy + 3}" text-anchor="end">${fmt(yv, 0)}</text>`);
+  }
+  // x ticks (~6)
+  for (let i = 0; i <= 6; i++) {
+    const xv = xMin + (xMax - xMin) * i / 6, xx = X(xv);
+    const lab = xIsDay ? dateFromDay(Math.floor(xv / DAY_MIN)) : fmt(xv, 0);
+    svg.push(`<text x="${xx}" y="${height - 9}" text-anchor="middle">${lab}</text>`);
+  }
+  // zero line
+  if (yMin < 0 && yMax > 0)
+    svg.push(`<line x1="${pad.l}" y1="${Y(0)}" x2="${width - pad.r}" y2="${Y(0)}" stroke="#46586b" stroke-width="1"/>`);
+  for (const mk of markers) {
+    const xx = X(mk.x);
+    svg.push(`<line class="alarm-marker" x1="${xx}" y1="${pad.t}" x2="${xx}" y2="${height - pad.b}"/>`);
+    if (mk.label) svg.push(`<text x="${xx + 4}" y="${pad.t + 10}" fill="#ff5470">${mk.label}</text>`);
+  }
+  for (const s of series) {
+    if (!s.data.length) continue;
+    const d = s.data.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join("");
+    svg.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 1.4}"
+      ${s.dash ? `stroke-dasharray="${s.dash}"` : ""}/>`);
+  }
+  svg.push(`<text x="${pad.l}" y="12">${yLabel}</text>`);
+  svg.push("</svg>");
+  const wrap = el("div");
+  wrap.innerHTML = svg.join("");
+  return wrap;
+}
+
+function legend(series) {
+  return el("div", { class: "legend" },
+    ...series.map(s => el("span", { style: `color:${s.color}` }, s.name)));
+}
+
+// ---------- views ----------
+async function viewFleet() {
+  if (!FLEET) FLEET = await getJSON("/api/fleet");
+  $("#hdr-info").textContent = `${FLEET.stations.length} 站 · ${FLEET.tanks.length} 罐 · ${FLEET.days} 天`;
+  const counts = {};
+  for (const t of FLEET.tanks) counts[t.diagnosis] = (counts[t.diagnosis] || 0) + 1;
+  const app = $("#app");
+  app.innerHTML = "";
+  const cards = el("div", { class: "grid cards" },
+    ...["none", "table", "dispenser", "leak", "ambiguous"].map(k =>
+      el("div", { class: "card" },
+        el("div", { class: "k" }, DIAG_LABEL[k] + "罐数"),
+        el("div", { class: "v", style: `color:var(--${k === "none" ? "ok" : k === "leak" ? "leak" : "accent"})` },
+          counts[k] || 0))));
+  app.append(cards);
+
+  const panel = el("div", { class: "panel", style: "margin-top:14px" });
+  panel.append(el("h2", {}, "罐清单（点击进入单罐分析）"));
+  const fb = el("div", { class: "filterbar" });
+  for (const [k, lab] of Object.entries({ all: "全部", ...DIAG_LABEL })) {
+    const b = el("button", { class: k === filter ? "on" : "", onclick: () => { filter = k; viewFleet(); } }, lab);
+    fb.append(b);
+  }
+  panel.append(fb);
+  const wrap = el("div", { class: "scroll" });
+  const tbl = el("table");
+  tbl.innerHTML = `<thead><tr><th>罐号</th><th>站点</th><th>油品</th><th>容量(L)</th>
+    <th>判别</th><th>加油机偏差</th><th>渗漏报警日</th><th>说明</th></tr></thead>`;
+  const tb = el("tbody");
+  for (const t of FLEET.tanks) {
+    if (filter !== "all" && t.diagnosis !== filter) continue;
+    const tr = el("tr", { onclick: () => { currentTank = t.tank_id; switchView("tank"); } });
+    tr.append(
+      el("td", {}, t.tank_id), el("td", {}, t.station_id), el("td", {}, t.product_code),
+      el("td", { class: "right" }, fmt(t.capacity_l)),
+      el("td", {}, el("span", { class: "pill " + t.diagnosis }, DIAG_LABEL[t.diagnosis] || t.diagnosis)),
+      el("td", { class: "right" }, (t.dispenser_bias_est ? (t.dispenser_bias_est * 100).toFixed(2) + "%" : "—")),
+      el("td", { class: "right" }, t.leak_detected ? `第 ${t.leak_alarm_day} 天` : "—"),
+      el("td", { class: "muted" }, t.note || ""));
+    tb.append(tr);
+  }
+  tbl.append(tb); wrap.append(tbl); panel.append(wrap); app.append(panel);
+}
+
+async function viewTank() {
+  if (!FLEET) FLEET = await getJSON("/api/fleet");
+  if (!currentTank) currentTank = FLEET.tanks[0].tank_id;
+  const app = $("#app");
+  app.innerHTML = "";
+  const layout = el("div", { class: "layout" });
+
+  // sidebar
+  const side = el("div", { class: "sidebar" });
+  const search = el("input", { placeholder: "搜索罐号 / 站点…", oninput: e => renderList(e.target.value) });
+  side.append(search);
+  const listBox = el("div");
+  side.append(listBox);
+  function renderList(q = "") {
+    listBox.innerHTML = "";
+    for (const t of FLEET.tanks) {
+      if (q && !(t.tank_id + t.station_id).toLowerCase().includes(q.toLowerCase())) continue;
+      const dotColor = { none: "var(--ok)", table: "var(--purple)", dispenser: "var(--warn)",
+        leak: "var(--leak)", ambiguous: "var(--muted)" }[t.diagnosis];
+      const item = el("div", { class: "tank-item" + (t.tank_id === currentTank ? " sel" : ""),
+        onclick: () => { currentTank = t.tank_id; viewTank(); } },
+        el("span", { style: "display:flex;gap:7px;align-items:center;overflow:hidden" },
+          el("span", { class: "dot", style: `background:${dotColor}` }),
+          el("span", {}, t.tank_id)),
+        el("span", { class: "muted", style: "font-size:11px" }, t.product_code));
+      listBox.append(item);
+    }
+  }
+  renderList();
+
+  const detail = el("div");
+  layout.append(side, detail); app.append(layout);
+
+  const d = await getJSON("/api/tank/" + currentTank);
+  const meta = FLEET.tanks.find(t => t.tank_id === currentTank);
+  // header card
+  const head = el("div", { class: "panel" });
+  head.append(
+    el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px" },
+      el("div", {}, el("h2", { style: "margin:0" }, currentTank),
+        el("div", { class: "meta-row", style: "margin-top:6px" },
+          el("span", {}, "站点 ", el("b", {}, meta.station_id)),
+          el("span", {}, "油品 ", el("b", {}, meta.product_code)),
+          el("span", {}, "容量 ", el("b", {}, fmt(meta.capacity_l) + " L")),
+          el("span", {}, "勘测倾斜 ", el("b", {}, (meta.survey_tilt_rad * 180 / Math.PI).toFixed(2) + "°")),
+          el("span", {}, "残差σ ", el("b", {}, fmt(d.residual_sigma, 1) + " L")),
+          el("span", {}, "加油机偏差估计 ", el("b", {}, (d.dispenser_bias * 100).toFixed(2) + "%")))),
+      el("span", { class: "pill " + d.diagnosis, style: "font-size:13px;padding:5px 14px" },
+        DIAG_LABEL[d.diagnosis] + (d.note ? " · " + d.note : ""))));
+  if (d.leak.detected) {
+    head.append(el("div", { style: "margin-top:10px;color:var(--leak);font-weight:600" },
+      `🚨 渗漏报警：第 ${d.leak.alarm_day} 天触发，估计起始第 ${d.leak.est_start_day} 天，速率 ${d.leak.rate_lh.toFixed(2)} L/h`));
+  }
+  detail.append(head);
+
+  // ---- curves: height / volume / temperature ----
+  const g = d.gauges;
+  const curvePanel = el("div", { class: "panel" });
+  curvePanel.append(el("h2", {}, "液位 / 体积 / 温度曲线（小时采样）"));
+  const hChart = lineChart([
+    { name: "液位高度 (mm)", color: COLORS.height, data: g.map(p => [p.minute, p.height_mm]) },
+  ], { yLabel: "mm" });
+  curvePanel.append(hChart, legend([{ name: "液位高度 (mm)", color: COLORS.height }]));
+  const vChart = lineChart([
+    { name: "罐表体积 (实际L)", color: COLORS.volume, data: g.map(p => [p.minute, p.volume_l]) },
+  ], { yLabel: "L" });
+  curvePanel.append(vChart, legend([{ name: "罐表体积 (实际L)", color: COLORS.volume }]));
+  const tChart = lineChart([
+    { name: "油温 (°C)", color: COLORS.temp, data: g.map(p => [p.minute, p.temp_c]) },
+    { name: "枪出口温度 (°C)", color: COLORS.sales, data: d.sales.map(p => [p.minute, p.temp_c]) },
+  ], { yLabel: "°C" });
+  curvePanel.append(tChart, legend([
+    { name: "罐内油温", color: COLORS.temp }, { name: "枪出口温度", color: COLORS.sales }]));
+  // deliveries on the height chart as markers
+  if (d.deliveries.length) {
+    const mkPanel = el("div", { class: "muted", style: "margin-top:8px;font-size:12px" },
+      `卸油事件 ${d.deliveries.length} 次，例如: ` +
+      d.deliveries.slice(0, 3).map(x => `${dayLabel(x.start_minute)} 卸 ${fmt(x.bol_std_l)} 标准L`).join("；"));
+    curvePanel.append(mkPanel);
+  }
+  detail.append(curvePanel);
+
+  // ---- daily variance: std vs naive ----
+  const dailyPanel = el("div", { class: "panel" });
+  dailyPanel.append(el("h2", {}, "每日账实差异：标准体积法 vs 朴素实际升法"));
+  const vd = d.daily.filter(x => x.day > 0);
+  const markers = d.leak.detected ? [{ x: d.leak.alarm_day * DAY_MIN, label: "渗漏报警" }] : [];
+  dailyPanel.append(lineChart([
+    { name: "标准体积法差异 (L)", color: COLORS.variance, data: vd.map(x => [x.day * DAY_MIN, x.variance_std]) },
+    { name: "朴素法差异 (L)", color: COLORS.naive, data: vd.map(x => [x.day * DAY_MIN, x.variance_naive]), dash: "5 4" },
+  ], { yLabel: "L (亏为负)", markers, height: 260 }));
+  dailyPanel.append(legend([
+    { name: "标准体积法（温度/倾斜折算后）", color: COLORS.variance },
+    { name: "朴素法（液位换算直接相减，不折算温度）", color: COLORS.naive }]));
+  detail.append(dailyPanel);
+
+  // ---- attribution stacked bars (weekly aggregated for readability) ----
+  const attrPanel = el("div", { class: "panel" });
+  attrPanel.append(el("h2", {}, "每日差异归因构成（周聚合，标准L）"));
+  const comps = [
+    ["temp_effect", "温度", COLORS.tempEff], ["tilt_effect", "倾斜", COLORS.tiltEff],
+    ["table_effect", "罐容表", COLORS.tableEff], ["dispenser_effect", "加油机", COLORS.dispenserEff],
+    ["evap_effect", "蒸发", COLORS.evapEff], ["leak_effect", "渗漏", COLORS.leak],
+    ["unexplained", "未解释", COLORS.unexplained]];
+  const weeks = [];
+  for (let i = 0; i < vd.length; i += 7) {
+    const wk = vd.slice(i, i + 7);
+    const row = { day: i };
+    for (const [k] of comps) row[k] = wk.reduce((s, x) => s + (x[k] || 0), 0);
+    weeks.push(row);
+  }
+  const maxAbs = Math.max(...weeks.map(w => comps.reduce((s, [k]) => s + Math.abs(w[k]), 0)), 1);
+  const barWrap = el("div");
+  for (const w of weeks) {
+    const row = el("div", { style: "display:flex;align-items:center;gap:8px;margin-bottom:3px" });
+    row.append(el("span", { class: "muted", style: "width:62px;font-size:11px" }, dateFromDay(w.day)));
+    const bar = el("div", { class: "stack-bar", style: `flex:1;max-width:760px` });
+    for (const [k, lab, col] of comps) {
+      const frac = Math.abs(w[k]) / maxAbs;
+      if (frac < 0.004) continue;
+      bar.append(el("div", { style: `flex:${frac};background:${col}`, title: `${lab} ${fmt(w[k], 1)}L` },
+        frac > 0.06 ? lab : ""));
+    }
+    row.append(bar);
+    barWrap.append(row);
+  }
+  attrPanel.append(barWrap);
+  attrPanel.append(legend(comps.map(([k, lab, col]) => ({ name: lab, color: col }))));
+  detail.append(attrPanel);
+
+  // ---- leak residual with alarm marker ----
+  if (d.leak.detected || true) {
+    const lp = el("div", { class: "panel" });
+    lp.append(el("h2", {}, "渗漏检测残差与报警时点"));
+    const leakSeries = [{ name: "未解释残差 (L/天)", color: COLORS.unexplained,
+      data: vd.map(x => [x.day * DAY_MIN, x.unexplained]) }];
+    lp.append(lineChart(leakSeries, {
+      yLabel: "L/天", height: 240,
+      markers: d.leak.detected ? [
+        { x: d.leak.est_start_day * DAY_MIN, label: "估计起始" },
+        { x: d.leak.alarm_day * DAY_MIN, label: "报警" }] : [] }));
+    detail.append(lp);
+  }
+
+  // ---- table curve ----
+  if (d.table_curve && d.table_curve.length) {
+    const tp = el("div", { class: "panel" });
+    tp.append(el("h2", {}, "拟合罐容表误差曲线（误差比例 vs 液位分位）"));
+    tp.append(lineChart([{ name: "误差比例", color: COLORS.tableEff,
+      data: d.table_curve.map(c => [c.level_frac, c.error_frac * 100]) }],
+      { yLabel: "%", xIsDay: false, height: 200 }));
+    detail.append(tp);
+  }
+}
+
+async function viewAcceptance() {
+  if (!ACCEPT) ACCEPT = await getJSON("/api/acceptance");
+  const app = $("#app"); app.innerHTML = "";
+  const a = ACCEPT;
+  const cards = el("div", { class: "grid cards" },
+    el("div", { class: "card" }, el("div", { class: "k" }, "标签准确率"),
+      el("div", { class: "v", style: "color:var(--ok)" }, (a.label_accuracy * 100).toFixed(1) + "%")),
+    el("div", { class: "card" }, el("div", { class: "k" }, "渗漏检出 / 真实"),
+      el("div", { class: "v", style: "color:var(--leak)" }, `${a.leak_detection.detected}/${a.leak_detection.true_leaks}`)),
+    el("div", { class: "card" }, el("div", { class: "k" }, "渗漏误报"),
+      el("div", { class: "v" }, a.leak_detection.false_alarms)),
+    el("div", { class: "card" }, el("div", { class: "k" }, "渗漏平均报警延迟"),
+      el("div", { class: "v", style: "color:var(--warn)" }, a.leak_detection.mean_lag_days.toFixed(1) + " 天")),
+    el("div", { class: "card" }, el("div", { class: "k" }, "标准法RMS / 朴素法RMS"),
+      el("div", { class: "v" }, `${fmt(a.naive_comparison.mean_rms_recon, 1)} / ${fmt(a.naive_comparison.mean_rms_naive, 1)} L`)),
+    el("div", { class: "card" }, el("div", { class: "k" }, "温度折算带来改善"),
+      el("div", { class: "v", style: "color:var(--accent)" }, a.naive_comparison.mean_improvement_pct.toFixed(1) + "%")));
+  app.append(cards);
+
+  // confusion matrix
+  const mp = el("div", { class: "panel", style: "margin-top:14px" });
+  mp.append(el("h2", {}, "混淆矩阵（行=真实原因，列=系统判别）"));
+  const cols = ["none", "table", "dispenser", "leak", "ambiguous"];
+  const mt = el("table", { class: "matrix" });
+  mt.append(el("thead", {}, el("tr", {}, el("th", {}, "真实＼判别"),
+    ...cols.map(c => el("th", {}, DIAG_LABEL[c])))));
+  const tb = el("tbody");
+  for (const r of ["none", "table", "dispenser", "leak"]) {
+    const tr = el("tr");
+    tr.append(el("td", { style: "text-align:left" }, DIAG_LABEL[r]));
+    for (const c of cols) {
+      const v = a.confusion_matrix[r][c] || 0;
+      tr.append(el("td", { class: r === c ? "diag" : "" }, String(v)));
+    }
+    tb.append(tr);
+  }
+  mt.append(tb); mp.append(mt); app.append(mp);
+
+  // seasonal comparison chart
+  const sp = el("div", { class: "panel" });
+  sp.append(el("h2", {}, "温度折算效果的季节性（冬/夏改善百分比）"));
+  sp.append(lineChart([
+    { name: "改善%", color: COLORS.accent, data: [
+      [0, a.naive_comparison.winter_improvement_pct],
+      [1, a.naive_comparison.mean_improvement_pct],
+      [2, a.naive_comparison.summer_improvement_pct]] }],
+    { xIsDay: false, yLabel: "%", height: 180 }));
+  sp.append(el("div", { class: "muted" },
+    `冬季 ${a.naive_comparison.winter_improvement_pct.toFixed(1)}% · 全年 ${a.naive_comparison.mean_improvement_pct.toFixed(1)}% · 夏季 ${a.naive_comparison.summer_improvement_pct.toFixed(1)}%`));
+  app.append(sp);
+
+  // leak detail table
+  const lp = el("div", { class: "panel" });
+  lp.append(el("h2", {}, "渗漏罐明细：从开始到报警"));
+  const lt = el("table");
+  lt.innerHTML = `<thead><tr><th>罐号</th><th>真实起始(天)</th><th>报警(天)</th><th>延迟(天)</th>
+    <th>真实速率(L/h)</th><th>估计速率(L/h)</th><th>速率误差</th><th>累计真实损失(L)</th></tr></thead>`;
+  const ltb = el("tbody");
+  for (const t of a.tanks.filter(t => t.true_fault === "leak")) {
+    ltb.append(el("tr", {},
+      el("td", {}, t.tank_id), el("td", {}, String(t.leak_true_start_day)),
+      el("td", { style: "color:var(--leak);font-weight:600" }, t.leak_alarm_day ? String(t.leak_alarm_day) : "未检出"),
+      el("td", {}, String(t.leak_detection_lag)),
+      el("td", { class: "right" }, fmt(t.leak_true_rate_lh, 2)),
+      el("td", { class: "right" }, t.leak_est_rate_lh ? fmt(t.leak_est_rate_lh, 2) : "—"),
+      el("td", { class: "right" }, (t.leak_rate_rel_error * 100).toFixed(1) + "%"),
+      el("td", { class: "right" }, fmt(t.true_cumulative_loss_l))));
+  }
+  lt.append(ltb); lp.append(lt); app.append(lp);
+
+  // per-product
+  const pp = el("div", { class: "panel" });
+  pp.append(el("h2", {}, "分油品表现"));
+  const pt = el("table");
+  pt.innerHTML = `<thead><tr><th>油品</th><th>罐数</th><th>标签准确率</th><th>标准法RMS(L)</th><th>朴素法RMS(L)</th><th>改善</th></tr></thead>`;
+  const ptb = el("tbody");
+  for (const [code, s] of Object.entries(a.by_product)) {
+    ptb.append(el("tr", {}, el("td", {}, code), el("td", {}, String(s.tanks)),
+      el("td", {}, (s.label_accuracy * 100).toFixed(1) + "%"),
+      el("td", { class: "right" }, fmt(s.mean_rms_recon, 1)),
+      el("td", { class: "right" }, fmt(s.mean_rms_naive, 1)),
+      el("td", { class: "right" }, s.mean_improvement_pct.toFixed(1) + "%")));
+  }
+  pt.append(ptb); pp.append(pt); app.append(pp);
+}
+
+function switchView(v) {
+  document.querySelectorAll(".tabs button").forEach(b =>
+    b.classList.toggle("active", b.dataset.view === v));
+  ({ fleet: viewFleet, tank: viewTank, acceptance: viewAcceptance }[v])();
+}
+document.querySelectorAll(".tabs button").forEach(b =>
+  b.addEventListener("click", () => switchView(b.dataset.view)));
+viewFleet().catch(e => $("#app").innerHTML =
+  `<div class="panel"><h2>数据未就绪</h2><p class="muted">${e.message}。请先运行 <code>tankrecon all</code> 生成数据。</p></div>`);
+</script>
+</body>
+</html>
